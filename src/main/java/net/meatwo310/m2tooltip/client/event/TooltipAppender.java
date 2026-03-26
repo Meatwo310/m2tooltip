@@ -7,6 +7,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.TypedDataComponent;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -44,7 +45,14 @@ public class TooltipAppender {
 
         List<Component> lines = new ArrayList<>();
 
-        if (flags.hasAltDown()) {
+        if (flags.hasShiftDown()) {
+            DataComponentPatch components = stack.getComponentsPatch();
+            DynamicOps<Tag> ops = genOps();
+            components.split().added().stream()
+                    .filter(TooltipAppender::isUncommonComponent)
+                    .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
+                    .forEach(c -> processComponent(lines, c, ops));
+        } else if (flags.hasAltDown()) {
             DataComponentMap components = stack.getComponents();
             DynamicOps<Tag> ops = genOps();
             components.stream()
@@ -54,6 +62,8 @@ public class TooltipAppender {
         } else {
             return;
         }
+
+        if (lines.isEmpty()) return;
 
         List<Component> tooltip = event.getToolTip();
         tooltip.add(Component.empty());
