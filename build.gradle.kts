@@ -115,12 +115,14 @@ neoForge {
         create("client") {
             client()
             systemProperty("neoforge.enabledGameTestNamespaces", ModConfig.MOD_ID)
+            jvmArgument("-XX:+AllowEnhancedClassRedefinition")
         }
 
         create("server") {
             server()
             programArgument("--nogui")
             systemProperty("neoforge.enabledGameTestNamespaces", ModConfig.MOD_ID)
+            jvmArgument("-XX:+AllowEnhancedClassRedefinition")
         }
 
         create("gameTestServer") {
