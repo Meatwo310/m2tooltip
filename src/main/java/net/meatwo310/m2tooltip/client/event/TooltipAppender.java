@@ -156,7 +156,7 @@ public class TooltipAppender {
             boolean first = true;
             for (Tag value : list) {
                 String childPrefix = (isListItem && !first) ? LIST_INDENT : LIST_INDENT_FIRST;
-                appendTagToTooltip(tooltip, value, childPrefix, isListItem ? depth - 1 : depth, removed);
+                appendTagToTooltip(tooltip, value, childPrefix, isListItem ? depth : depth + 1, removed);
                 first = false;
             }
 
