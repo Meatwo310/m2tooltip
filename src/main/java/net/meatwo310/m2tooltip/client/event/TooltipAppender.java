@@ -1,5 +1,6 @@
 package net.meatwo310.m2tooltip.client.event;
 
+import com.mojang.logging.LogUtils;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.component.TypedDataComponent;
@@ -72,8 +73,9 @@ public class TooltipAppender {
         if (tag != null) {
             renderTag(tag, 1, lines);
         } else {
+            LogUtils.getLogger().info("Falled back to toString for component {} of type {}", component.value(), component.type());
             lines.add(indent(1, Component.literal(
-                    String.valueOf(component.value())).withStyle(ChatFormatting.WHITE)));
+                    StringUtil.truncateStringIfNecessary(String.valueOf(component.value()), 60, true)).withStyle(ChatFormatting.WHITE)));
         }
 
         return lines;
