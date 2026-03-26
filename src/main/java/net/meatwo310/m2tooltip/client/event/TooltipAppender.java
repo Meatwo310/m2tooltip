@@ -109,29 +109,54 @@ public class TooltipAppender {
         String indent = "  ".repeat(depth);
 
         if (tag instanceof CompoundTag compound) {
-            if (compound.isEmpty()) {
-                tooltip.add(Component.literal(indent + prefix + "{}").withStyle(ChatFormatting.GRAY));
-                return;
+            if (prefix.equals("- ")) {
+                // リストの要素が Compound の場合、最初のキーと同じ行に "- " を表示する
+                if (compound.isEmpty()) {
+                    tooltip.add(Component.literal(indent + "- {}").withStyle(ChatFormatting.GRAY));
+                    return;
+                }
+
+                boolean first = true;
+                for (String key : compound.keySet()) {
+                    // 最初の要素だけ "- key: "、2つ目以降はインデントを揃えて "  key: "
+                    String elementPrefix = first ? "- " + key + ": " : "  " + key + ": ";
+                    appendTagToTooltip(tooltip, compound.get(key), elementPrefix, depth);
+                    first = false;
+                }
+            } else {
+                // 通常のキー (例: "CustomData: ") の場合
+                tooltip.add(Component.literal(indent + prefix).withStyle(ChatFormatting.GRAY));
+                if (compound.isEmpty()) return;
+                for (String key : compound.keySet()) {
+                    appendTagToTooltip(tooltip, compound.get(key), key + ": ", depth + 1);
+                }
             }
-            tooltip.add(Component.literal(indent + prefix + "{").withStyle(ChatFormatting.GRAY));
-            for (String key : compound.keySet()) {
-                appendTagToTooltip(tooltip, compound.get(key), key + ": ", depth + 1); // 再帰呼び出し
-            }
-            tooltip.add(Component.literal(indent + "}").withStyle(ChatFormatting.GRAY));
 
         } else if (tag instanceof ListTag list) {
-            if (list.isEmpty()) {
-                tooltip.add(Component.literal(indent + prefix + "[]").withStyle(ChatFormatting.GRAY));
-                return;
+            if (prefix.equals("- ")) {
+                // リストの中にさらにリストがある場合
+                if (list.isEmpty()) {
+                    tooltip.add(Component.literal(indent + "- []").withStyle(ChatFormatting.GRAY));
+                    return;
+                }
+                boolean first = true;
+                for (Tag value : list) {
+                    String elementPrefix = first ? "- " : "  "; // 構造を維持するため
+                    appendTagToTooltip(tooltip, value, elementPrefix, depth);
+                    first = false;
+                }
+            } else {
+                // 通常のキーに対するリスト
+                tooltip.add(Component.literal(indent + prefix).withStyle(ChatFormatting.GRAY));
+                if (list.isEmpty()) return;
+                for (Tag value : list) {
+                    appendTagToTooltip(tooltip, value, "- ", depth + 1);
+                }
             }
-            tooltip.add(Component.literal(indent + prefix + "[").withStyle(ChatFormatting.GRAY));
-            for (Tag value : list) {
-                appendTagToTooltip(tooltip, value, "", depth + 1); // 再帰呼び出し
-            }
-            tooltip.add(Component.literal(indent + "]").withStyle(ChatFormatting.GRAY));
 
         } else {
-            // プリミティブな値 (String, Int, Float, Boolean などのタグ)
+            // プリミティブな値 (String, Int, etc.)
+            // tag.toString() だと文字列に引用符がつく場合があるため、用途に応じて調整してください
             tooltip.add(Component.literal(indent + prefix + tag.toString()).withStyle(ChatFormatting.GRAY));
         }
     }
