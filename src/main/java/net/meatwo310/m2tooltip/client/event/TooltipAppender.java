@@ -1,23 +1,28 @@
 package net.meatwo310.m2tooltip.client.event;
 
-import com.mojang.logging.LogUtils;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.DynamicOps;
 import net.minecraft.ChatFormatting;
-import net.minecraft.core.component.DataComponents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.TypedDataComponent;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.util.StringUtil;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
-import org.apache.commons.lang3.Strings;
+import org.jspecify.annotations.NonNull;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -38,24 +43,29 @@ public class TooltipAppender {
 
         List<Component> lines = new ArrayList<>();
 
-        if (flags.hasControlDown()) {
-            stack.getComponents().stream()
-                    .filter(component -> flags.hasAltDown() || isUncommonComponent(component))
+        if (flags.hasAltDown()) {
+            DataComponentMap components = stack.getComponents();
+            DynamicOps<Tag> ops = genOps();
+            components.stream()
+                    .filter(TooltipAppender::isUncommonComponent)
                     .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
-                    .map(TooltipAppender::parseDataComponent)
-                    .forEach(lines::addAll);
-        } else if (flags.hasAltDown()) {
-            stack.getComponents().stream()
-                    .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
-                    .map(TooltipAppender::parseDataComponentSimple)
-                    .forEach(lines::add);
+                    .forEach(c -> processComponent(lines, c, ops));
         } else {
             return;
         }
 
-        List<Component> toolTip = event.getToolTip();
-        toolTip.add(Component.empty());
-        toolTip.addAll(lines);
+        List<Component> tooltip = event.getToolTip();
+        tooltip.add(Component.empty());
+        tooltip.addAll(lines);
+    }
+
+    private static @NonNull DynamicOps<Tag> genOps() {
+        RegistryAccess registryAccess = Minecraft.getInstance().level != null
+                ? Minecraft.getInstance().level.registryAccess()
+                : null;
+        return registryAccess != null
+                ? registryAccess.createSerializationContext(NbtOps.INSTANCE)
+                : NbtOps.INSTANCE;
     }
 
     private static boolean isUncommonComponent(TypedDataComponent<?> component) {
@@ -63,83 +73,66 @@ public class TooltipAppender {
                 !Objects.equals(COMMON_ITEM_COMPONENTS.get(component.type()), component.value());
     }
 
-    public static List<Component> parseDataComponent(TypedDataComponent<?> component) {
-        var typeName = removeDefaultPrefix(String.valueOf(component.type()));
-        List<Component> lines = new ArrayList<>();
+    /**
+     * Data Component を NBT にエンコードする処理
+     */
+    private static <T> void processComponent(List<Component> tooltip, TypedDataComponent<T> typedComponent, DynamicOps<Tag> ops) {
+        DataComponentType<T> type = typedComponent.type();
+        T value = typedComponent.value();
 
-        // ヘッダー行
-        lines.add(Component.empty()
-                .withStyle(ChatFormatting.DARK_GRAY)
-                .append(Component.literal(typeName).withStyle(ChatFormatting.GRAY))
-                .append(":"));
+        Identifier typeId = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
+        if (typeId == null) return;
+        String typeIdShort = typeId.toShortString();
 
-        // Codec で Tag に変換（codec が null = 非永続コンポーネントはフォールバック）
-        Tag tag = encodeToTag(component);
-        if (tag != null) {
-            renderTag(tag, 1, lines);
-        } else {
-            LogUtils.getLogger().info("Falled back to toString for component {} of type {}", component.value(), component.type());
-            lines.add(indent(1, Component.literal(
-                    StringUtil.truncateStringIfNecessary(String.valueOf(component.value()), 60, true)).withStyle(ChatFormatting.WHITE)));
+        Codec<T> codec = type.codec();
+        if (codec == null) {
+            // 一時的なコンポーネント(transient)などCodecを持たない場合
+            tooltip.add(Component.literal(typeIdShort + ": [Unserializable]").withStyle(ChatFormatting.DARK_GRAY));
+            return;
         }
 
-        return lines;
+        // Codecを使ってコンポーネントの値を NBT Tag に変換
+        DataResult<Tag> result = codec.encodeStart(ops, value);
+        result.ifSuccess(tag -> {
+            // エンコード成功時、NBTタグを再帰的にツールチップへ追加
+            appendTagToTooltip(tooltip, tag, typeIdShort + ": ", 0);
+        }).ifError(error -> {
+            // エンコード失敗時
+            tooltip.add(Component.literal(typeIdShort + ":[Error: " + error.message() + "]").withStyle(ChatFormatting.RED));
+        });
     }
 
-    private static <T> Tag encodeToTag(TypedDataComponent<T> component) {
-        var codec = component.type().codec();
-        if (codec == null) return null;
-        return codec.encodeStart(NbtOps.INSTANCE, component.value())
-                .result()
-                .orElse(null);
-    }
+    /**
+     * NBT Tag を再帰的に解析し、インデント付きでツールチップに追加する処理
+     */
+    private static void appendTagToTooltip(List<Component> tooltip, Tag tag, String prefix, int depth) {
+        String indent = "  ".repeat(depth);
 
-    private static void renderTag(Tag tag, int depth, List<Component> lines) {
         if (tag instanceof CompoundTag compound) {
+            if (compound.isEmpty()) {
+                tooltip.add(Component.literal(indent + prefix + "{}").withStyle(ChatFormatting.GRAY));
+                return;
+            }
+            tooltip.add(Component.literal(indent + prefix + "{").withStyle(ChatFormatting.GRAY));
             for (String key : compound.keySet()) {
-                Tag child = compound.get(key);
-                if (child instanceof CompoundTag || child instanceof ListTag) {
-                    // 子もネストがあるので再帰
-                    lines.add(indent(depth,
-                            Component.literal(key + ":").withStyle(ChatFormatting.GRAY)));
-                    renderTag(child, depth + 1, lines);
-                } else {
-                    lines.add(indent(depth,
-                            Component.literal(key + ": ").withStyle(ChatFormatting.GRAY)
-                                    .append(Component.literal(String.valueOf(child)).withStyle(ChatFormatting.WHITE))));
-                }
+                appendTagToTooltip(tooltip, compound.get(key), key + ": ", depth + 1); // 再帰呼び出し
             }
+            tooltip.add(Component.literal(indent + "}").withStyle(ChatFormatting.GRAY));
+
         } else if (tag instanceof ListTag list) {
-            for (int i = 0; i < list.size(); i++) {
-                lines.add(indent(depth,
-                        Component.literal("[" + i + "]:").withStyle(ChatFormatting.GRAY)));
-                renderTag(list.get(i), depth + 1, lines);
+            if (list.isEmpty()) {
+                tooltip.add(Component.literal(indent + prefix + "[]").withStyle(ChatFormatting.GRAY));
+                return;
             }
+            tooltip.add(Component.literal(indent + prefix + "[").withStyle(ChatFormatting.GRAY));
+            for (Tag value : list) {
+                appendTagToTooltip(tooltip, value, "", depth + 1); // 再帰呼び出し
+            }
+            tooltip.add(Component.literal(indent + "]").withStyle(ChatFormatting.GRAY));
+
         } else {
-            lines.add(indent(depth,
-                    Component.literal(String.valueOf(tag)).withStyle(ChatFormatting.WHITE)));
+            // プリミティブな値 (String, Int, Float, Boolean などのタグ)
+            tooltip.add(Component.literal(indent + prefix + tag.toString()).withStyle(ChatFormatting.GRAY));
         }
-    }
-
-    private static MutableComponent indent(int depth, MutableComponent content) {
-        return Component.empty()
-                .withStyle(ChatFormatting.DARK_GRAY)
-                .append(Component.literal("  ".repeat(depth)))
-                .append(content);
-    }
-
-    private static String removeDefaultPrefix(String identifier) {
-        return Strings.CS.removeStart(identifier, "minecraft:");
-    }
-
-    public static Component parseDataComponentSimple(TypedDataComponent<?> component) {
-        var type = removeDefaultPrefix(String.valueOf(component.type()));
-        var value = removeDefaultPrefix(String.valueOf(component.value()));
-        return Component
-                .empty()
-                .withStyle(ChatFormatting.DARK_GRAY)
-                .append(Component.literal(type).withStyle(ChatFormatting.GRAY))
-                .append(": ")
-                .append(StringUtil.truncateStringIfNecessary(value, Math.max(80 - type.length(), 4), true));
     }
 }
