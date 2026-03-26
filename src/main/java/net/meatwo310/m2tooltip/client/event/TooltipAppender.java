@@ -134,10 +134,10 @@ public class TooltipAppender {
 
             boolean first = true;
             for (Tag value : list) {
-                // isListItem の場合: 先頭要素に "- "、以降は "  " を付けて同 depth で展開
-                // 通常の場合:        常に "- " で depth+1 に展開
+                // isListItem の場合: 先頭要素に "- "、以降は "  " を付けて depth-1 で展開
+                // 通常の場合:        常に "- " で同 depth で展開
                 String childPrefix = (isListItem && !first) ? LIST_INDENT : LIST_INDENT_FIRST;
-                appendTagToTooltip(tooltip, value, childPrefix, isListItem ? depth : depth + 1);
+                appendTagToTooltip(tooltip, value, childPrefix, isListItem ? depth - 1 : depth);
                 first = false;
             }
 
