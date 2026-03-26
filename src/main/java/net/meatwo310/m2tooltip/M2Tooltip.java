@@ -1,18 +1,16 @@
 package net.meatwo310.m2tooltip;
 
-import net.meatwo310.m2tooltip.config.ServerConfig;
 import net.minecraft.resources.Identifier;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.config.ModConfig;
 
 @Mod(M2Tooltip.MODID)
 public class M2Tooltip {
     public static final String MODID = "m2tooltip";
 
     public M2Tooltip(IEventBus modEventBus, ModContainer modContainer) {
-        modContainer.registerConfig(ModConfig.Type.SERVER, ServerConfig.SPEC);
+//        modContainer.registerConfig(ModConfig.Type.SERVER, ServerConfig.SPEC);
     }
 
     /**
