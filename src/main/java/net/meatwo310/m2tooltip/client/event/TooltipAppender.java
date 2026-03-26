@@ -40,7 +40,7 @@ public class TooltipAppender {
 
         if (flags.hasControlDown()) {
             stack.getComponents().stream()
-                    .filter(TooltipAppender::isUncommonComponent)
+                    .filter(component -> flags.hasAltDown() || isUncommonComponent(component))
                     .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
                     .map(TooltipAppender::parseDataComponent)
                     .forEach(lines::addAll);
