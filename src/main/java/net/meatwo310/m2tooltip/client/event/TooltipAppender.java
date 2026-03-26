@@ -15,6 +15,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
@@ -111,15 +112,13 @@ public class TooltipAppender {
 
         if (tag instanceof CompoundTag compound) {
             if (compound.isEmpty()) {
-                addLine(tooltip, indent + (isListItem ? LIST_INDENT_FIRST + "{}" : prefix));
+                addLine(tooltip, indent + (isListItem ? LIST_INDENT_FIRST + "{}" : prefix), "");
                 return;
             }
-            if (!isListItem) addLine(tooltip, indent + prefix);
+            if (!isListItem) addLine(tooltip, indent + prefix, "");
 
             boolean first = true;
             for (String key : compound.keySet()) {
-                // isListItem の場合: 先頭キーに "- "、以降は "  " を付けて同 depth で展開
-                // 通常の場合:        インデントなしで depth+1 に展開
                 String childPrefix = (isListItem ? (first ? LIST_INDENT_FIRST : LIST_INDENT) : "") + key + ": ";
                 appendTagToTooltip(tooltip, compound.get(key), childPrefix, isListItem ? depth : depth + 1);
                 first = false;
@@ -127,26 +126,33 @@ public class TooltipAppender {
 
         } else if (tag instanceof ListTag list) {
             if (list.isEmpty()) {
-                addLine(tooltip, indent + (isListItem ? LIST_INDENT_FIRST + "[]" : prefix));
+                addLine(tooltip, indent + (isListItem ? LIST_INDENT_FIRST + "[]" : prefix), "");
                 return;
             }
-            if (!isListItem) addLine(tooltip, indent + prefix);
+            if (!isListItem) addLine(tooltip, indent + prefix, "");
 
             boolean first = true;
             for (Tag value : list) {
-                // isListItem の場合: 先頭要素に "- "、以降は "  " を付けて depth-1 で展開
-                // 通常の場合:        常に "- " で同 depth で展開
                 String childPrefix = (isListItem && !first) ? LIST_INDENT : LIST_INDENT_FIRST;
                 appendTagToTooltip(tooltip, value, childPrefix, isListItem ? depth - 1 : depth);
                 first = false;
             }
 
         } else {
-            addLine(tooltip, indent + prefix + tag);
+            addLine(tooltip, indent + prefix, tag.toString());
         }
     }
 
-    private static void addLine(List<Component> tooltip, String text) {
-        tooltip.add(Component.literal(text).withStyle(ChatFormatting.GRAY));
+    /**
+     * 装飾(prefix)と値(value)を分けてComponentを作成する
+     */
+    private static void addLine(List<Component> tooltip, String prefix, String value) {
+        MutableComponent line = Component.literal(prefix).withStyle(ChatFormatting.DARK_GRAY);
+
+        if (!value.isEmpty()) {
+            line.append(Component.literal(value).withStyle(ChatFormatting.GRAY));
+        }
+
+        tooltip.add(line);
     }
 }
