@@ -38,12 +38,17 @@ public class TooltipAppender {
 
         List<Component> lines = new ArrayList<>();
 
-        if (flags.hasAltDown()) {
+        if (flags.hasControlDown()) {
             stack.getComponents().stream()
                     .filter(TooltipAppender::isUncommonComponent)
                     .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
                     .map(TooltipAppender::parseDataComponent)
                     .forEach(lines::addAll);
+        } else if (flags.hasAltDown()) {
+            stack.getComponents().stream()
+                    .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
+                    .map(TooltipAppender::parseDataComponentSimple)
+                    .forEach(lines::add);
         } else {
             return;
         }
@@ -125,5 +130,16 @@ public class TooltipAppender {
 
     private static String removeDefaultPrefix(String identifier) {
         return Strings.CS.removeStart(identifier, "minecraft:");
+    }
+
+    public static Component parseDataComponentSimple(TypedDataComponent<?> component) {
+        var type = removeDefaultPrefix(String.valueOf(component.type()));
+        var value = removeDefaultPrefix(String.valueOf(component.value()));
+        return Component
+                .empty()
+                .withStyle(ChatFormatting.DARK_GRAY)
+                .append(Component.literal(type).withStyle(ChatFormatting.GRAY))
+                .append(": ")
+                .append(StringUtil.truncateStringIfNecessary(value, Math.max(80 - type.length(), 4), true));
     }
 }
