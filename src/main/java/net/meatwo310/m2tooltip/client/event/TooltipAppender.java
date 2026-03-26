@@ -45,16 +45,15 @@ public class TooltipAppender {
 
         List<Component> lines = new ArrayList<>();
 
+        DynamicOps<Tag> ops = genOps();
+        DataComponentMap components = stack.getComponents();
         if (flags.hasShiftDown()) {
-            DataComponentPatch components = stack.getComponentsPatch();
-            DynamicOps<Tag> ops = genOps();
-            components.split().added().stream()
+            DataComponentPatch patch = stack.getComponentsPatch();
+            patch.split().added().stream()
                     .filter(TooltipAppender::isUncommonComponent)
                     .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
                     .forEach(c -> processComponent(lines, c, ops));
         } else if (flags.hasAltDown()) {
-            DataComponentMap components = stack.getComponents();
-            DynamicOps<Tag> ops = genOps();
             components.stream()
                     .filter(TooltipAppender::isUncommonComponent)
                     .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
