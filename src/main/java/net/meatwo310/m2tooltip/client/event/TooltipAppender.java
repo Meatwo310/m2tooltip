@@ -102,62 +102,51 @@ public class TooltipAppender {
         });
     }
 
-    /**
-     * NBT Tag を再帰的に解析し、インデント付きでツールチップに追加する処理
-     */
+    private static final String LIST_INDENT_FIRST = "- ";
+    private static final String LIST_INDENT = "  ";
+
     private static void appendTagToTooltip(List<Component> tooltip, Tag tag, String prefix, int depth) {
         String indent = "  ".repeat(depth);
+        boolean isListItem = prefix.equals(LIST_INDENT_FIRST);
 
         if (tag instanceof CompoundTag compound) {
-            if (prefix.equals("- ")) {
-                // リストの要素が Compound の場合、最初のキーと同じ行に "- " を表示する
-                if (compound.isEmpty()) {
-                    tooltip.add(Component.literal(indent + "- {}").withStyle(ChatFormatting.GRAY));
-                    return;
-                }
+            if (compound.isEmpty()) {
+                addLine(tooltip, indent + (isListItem ? LIST_INDENT_FIRST + "{}" : prefix));
+                return;
+            }
+            if (!isListItem) addLine(tooltip, indent + prefix);
 
-                boolean first = true;
-                for (String key : compound.keySet()) {
-                    // 最初の要素だけ "- key: "、2つ目以降はインデントを揃えて "  key: "
-                    String elementPrefix = first ? "- " + key + ": " : "  " + key + ": ";
-                    appendTagToTooltip(tooltip, compound.get(key), elementPrefix, depth);
-                    first = false;
-                }
-            } else {
-                // 通常のキー (例: "CustomData: ") の場合
-                tooltip.add(Component.literal(indent + prefix).withStyle(ChatFormatting.GRAY));
-                if (compound.isEmpty()) return;
-                for (String key : compound.keySet()) {
-                    appendTagToTooltip(tooltip, compound.get(key), key + ": ", depth + 1);
-                }
+            boolean first = true;
+            for (String key : compound.keySet()) {
+                // isListItem の場合: 先頭キーに "- "、以降は "  " を付けて同 depth で展開
+                // 通常の場合:        インデントなしで depth+1 に展開
+                String childPrefix = (isListItem ? (first ? LIST_INDENT_FIRST : LIST_INDENT) : "") + key + ": ";
+                appendTagToTooltip(tooltip, compound.get(key), childPrefix, isListItem ? depth : depth + 1);
+                first = false;
             }
 
         } else if (tag instanceof ListTag list) {
-            if (prefix.equals("- ")) {
-                // リストの中にさらにリストがある場合
-                if (list.isEmpty()) {
-                    tooltip.add(Component.literal(indent + "- []").withStyle(ChatFormatting.GRAY));
-                    return;
-                }
-                boolean first = true;
-                for (Tag value : list) {
-                    String elementPrefix = first ? "- " : "  "; // 構造を維持するため
-                    appendTagToTooltip(tooltip, value, elementPrefix, depth);
-                    first = false;
-                }
-            } else {
-                // 通常のキーに対するリスト
-                tooltip.add(Component.literal(indent + prefix).withStyle(ChatFormatting.GRAY));
-                if (list.isEmpty()) return;
-                for (Tag value : list) {
-                    appendTagToTooltip(tooltip, value, "- ", depth + 1);
-                }
+            if (list.isEmpty()) {
+                addLine(tooltip, indent + (isListItem ? LIST_INDENT_FIRST + "[]" : prefix));
+                return;
+            }
+            if (!isListItem) addLine(tooltip, indent + prefix);
+
+            boolean first = true;
+            for (Tag value : list) {
+                // isListItem の場合: 先頭要素に "- "、以降は "  " を付けて同 depth で展開
+                // 通常の場合:        常に "- " で depth+1 に展開
+                String childPrefix = (isListItem && !first) ? LIST_INDENT : LIST_INDENT_FIRST;
+                appendTagToTooltip(tooltip, value, childPrefix, isListItem ? depth : depth + 1);
+                first = false;
             }
 
         } else {
-            // プリミティブな値 (String, Int, etc.)
-            // tag.toString() だと文字列に引用符がつく場合があるため、用途に応じて調整してください
-            tooltip.add(Component.literal(indent + prefix + tag.toString()).withStyle(ChatFormatting.GRAY));
+            addLine(tooltip, indent + prefix + tag);
         }
+    }
+
+    private static void addLine(List<Component> tooltip, String text) {
+        tooltip.add(Component.literal(text).withStyle(ChatFormatting.GRAY));
     }
 }
