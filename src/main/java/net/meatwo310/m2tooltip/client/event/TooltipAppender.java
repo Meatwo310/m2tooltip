@@ -1,12 +1,10 @@
 package net.meatwo310.m2tooltip.client.event;
 
 import com.mojang.serialization.Codec;
-import com.mojang.serialization.DataResult;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.TypedDataComponent;
@@ -19,6 +17,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -35,6 +34,21 @@ import static net.minecraft.core.component.DataComponents.COMMON_ITEM_COMPONENTS
 
 @EventBusSubscriber(Dist.CLIENT)
 public class TooltipAppender {
+
+    // --- Nested types ---
+
+    /**
+     * Visual style applied to tooltip lines.
+     * REMOVED: DARK_GRAY + STRIKETHROUGH (key and value).
+     * 将来 DIMMED（Alt+Shift の共通コンポーネント用）を追加予定。
+     */
+    private enum LineStyle {
+        NORMAL,
+        REMOVED
+    }
+
+    // --- Event handler ---
+
     @SubscribeEvent(priority = EventPriority.LOW)
     public static void onItemTooltip(ItemTooltipEvent event) {
         var flags = event.getFlags();
@@ -43,28 +57,7 @@ public class TooltipAppender {
         ItemStack stack = event.getItemStack();
         if (stack.isEmpty()) return;
 
-        List<Component> lines = new ArrayList<>();
-
-        DynamicOps<Tag> ops = genOps();
-        DataComponentMap components = stack.getComponents();
-        if (flags.hasShiftDown()) {
-            DataComponentPatch patch = stack.getComponentsPatch();
-            var split = patch.split();
-            split.added().stream()
-                    .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
-                    .forEach(c -> processComponent(lines, c, ops, false));
-            split.removed().stream()
-                    .sorted(Comparator.comparing(String::valueOf))
-                    .forEach(t -> processRemovedComponent(lines, t));
-        } else if (flags.hasAltDown()) {
-            components.stream()
-                    .filter(TooltipAppender::isUncommonComponent)
-                    .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
-                    .forEach(c -> processComponent(lines, c, ops, false));
-        } else {
-            return;
-        }
-
+        List<Component> lines = collectLines(stack, flags);
         if (lines.isEmpty()) return;
 
         List<Component> tooltip = event.getToolTip();
@@ -72,7 +65,37 @@ public class TooltipAppender {
         tooltip.addAll(lines);
     }
 
-    private static @NonNull DynamicOps<Tag> genOps() {
+    private static List<Component> collectLines(ItemStack stack, TooltipFlag flags) {
+        List<Component> lines = new ArrayList<>();
+        DynamicOps<Tag> ops = createOps();
+
+        if (flags.hasShiftDown()) {
+            DataComponentPatch patch = stack.getComponentsPatch();
+            var split = patch.split();
+            split.added().stream()
+                    .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
+                    .forEach(c -> appendComponent(lines, c, ops, LineStyle.NORMAL));
+            split.removed().stream()
+                    .sorted(Comparator.comparing(String::valueOf))
+                    .forEach(t -> appendRemovedComponent(lines, t, LineStyle.REMOVED));
+        } else if (flags.hasAltDown()) {
+            stack.getComponents().stream()
+                    .filter(TooltipAppender::isUncommonComponent)
+                    .sorted(Comparator.comparing(c -> String.valueOf(c.type())))
+                    .forEach(c -> appendComponent(lines, c, ops, LineStyle.NORMAL));
+        }
+
+        return lines;
+    }
+
+    // --- Filtering helpers ---
+
+    private static boolean isUncommonComponent(TypedDataComponent<?> component) {
+        return !COMMON_ITEM_COMPONENTS.has(component.type()) ||
+                !Objects.equals(COMMON_ITEM_COMPONENTS.get(component.type()), component.value());
+    }
+
+    private static @NonNull DynamicOps<Tag> createOps() {
         RegistryAccess registryAccess = Minecraft.getInstance().level != null
                 ? Minecraft.getInstance().level.registryAccess()
                 : null;
@@ -81,107 +104,111 @@ public class TooltipAppender {
                 : NbtOps.INSTANCE;
     }
 
-    private static boolean isUncommonComponent(TypedDataComponent<?> component) {
-        return !COMMON_ITEM_COMPONENTS.has(component.type()) ||
-                !Objects.equals(COMMON_ITEM_COMPONENTS.get(component.type()), component.value());
-    }
+    // --- Component processing ---
 
     /**
-     * removed な Data Component（値なし）を1行で表示する
+     * Data Component を NBT にエンコードしてツールチップ行として追加する。
      */
-    private static void processRemovedComponent(List<Component> tooltip, DataComponentType<?> type) {
-        Identifier typeId = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
-        if (typeId == null) return;
-        String typeIdShort = typeId.toShortString();
-        addLine(tooltip, "", typeIdShort + ":", "", true);
-    }
-
-    /**
-     * Data Component を NBT にエンコードする処理
-     *
-     * @param removed true のとき、キー・区切り・値を取り消し線で表示する
-     */
-    private static <T> void processComponent(List<Component> tooltip, TypedDataComponent<T> typedComponent, DynamicOps<Tag> ops, boolean removed) {
-        DataComponentType<T> type = typedComponent.type();
-        T value = typedComponent.value();
+    private static <T> void appendComponent(List<Component> lines, TypedDataComponent<T> component, DynamicOps<Tag> ops, LineStyle style) {
+        DataComponentType<T> type = component.type();
+        T value = component.value();
 
         Identifier typeId = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
         if (typeId == null) return;
-        String typeIdShort = typeId.toShortString();
+        String keyLabel = typeId.toShortString() + ": ";
 
         Codec<T> codec = type.codec();
         if (codec == null) {
-            addLine(tooltip, "", typeIdShort + ": ", "[Unserializable]", removed);
+            addLine(lines, "", keyLabel, "[Unserializable]", style);
             return;
         }
 
-        DataResult<Tag> result = codec.encodeStart(ops, value);
-        result.ifSuccess(tag -> {
-            appendTagToTooltip(tooltip, tag, typeIdShort + ": ", 0, removed);
-        }).ifError(error -> {
-            addLine(tooltip, "", typeIdShort + ": ", "[Error: " + error.message() + "]", removed);
-        });
+        codec.encodeStart(ops, value)
+                .ifSuccess(tag -> appendTagLines(lines, tag, keyLabel, 0, false, style))
+                .ifError(error -> addLine(lines, "", keyLabel, "[Error: " + error.message() + "]", style));
     }
 
-    private static final String LIST_INDENT_FIRST = "- ";
-    private static final String LIST_INDENT = "  ";
+    /**
+     * removed な Data Component（値なし）を1行で追加する。
+     */
+    private static void appendRemovedComponent(List<Component> lines, DataComponentType<?> type, LineStyle style) {
+        Identifier typeId = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
+        if (typeId == null) return;
+        addLine(lines, "", typeId.toShortString() + ":", "", style);
+    }
 
-    private static void appendTagToTooltip(List<Component> tooltip, Tag tag, String prefix, int depth, boolean removed) {
+    // --- NBT tag formatting ---
+
+    private static final String LIST_ITEM_FIRST_PREFIX = "- ";
+    private static final String LIST_ITEM_CONT_PREFIX  = "  ";
+
+    /**
+     * NBT タグをツールチップ行として再帰的に追加する。
+     *
+     * @param prefix    このノードの前に表示するラベル/キー文字列
+     * @param depth     インデント深さ（2スペース単位）
+     * @param asListItem このノードが ListTag の要素として呼ばれているとき true。
+     *                   prefix がキー名ではなく箇条書き記号（"- " / "  "）であることを示す。
+     * @param style     このノードが生成する全行に適用するスタイル
+     */
+    private static void appendTagLines(List<Component> lines, Tag tag, String prefix, int depth, boolean asListItem, LineStyle style) {
         String indent = "  ".repeat(depth);
-        boolean isListItem = prefix.equals(LIST_INDENT_FIRST);
 
         if (tag instanceof CompoundTag compound) {
             if (compound.isEmpty()) {
-                String content = isListItem ? LIST_INDENT_FIRST + "{}" : prefix;
-                addLine(tooltip, indent, content, "", removed);
+                String content = asListItem ? LIST_ITEM_FIRST_PREFIX + "{}" : prefix;
+                addLine(lines, indent, content, "", style);
                 return;
             }
-            if (!isListItem) addLine(tooltip, indent, prefix, "", removed);
+            if (!asListItem) addLine(lines, indent, prefix, "", style);
 
             boolean first = true;
             for (String key : compound.keySet()) {
-                String childPrefix = (isListItem ? (first ? LIST_INDENT_FIRST : LIST_INDENT) : "") + key + ": ";
-                appendTagToTooltip(tooltip, compound.get(key), childPrefix, isListItem ? depth : depth + 1, removed);
+                String childPrefix = (asListItem ? (first ? LIST_ITEM_FIRST_PREFIX : LIST_ITEM_CONT_PREFIX) : "") + key + ": ";
+                appendTagLines(lines, compound.get(key), childPrefix, asListItem ? depth : depth + 1, false, style);
                 first = false;
             }
 
         } else if (tag instanceof ListTag list) {
             if (list.isEmpty()) {
-                String content = isListItem ? LIST_INDENT_FIRST + "[]" : prefix;
-                addLine(tooltip, indent, content, "", removed);
+                String content = asListItem ? LIST_ITEM_FIRST_PREFIX + "[]" : prefix;
+                addLine(lines, indent, content, "", style);
                 return;
             }
-            if (!isListItem) addLine(tooltip, indent, prefix, "", removed);
+            if (!asListItem) addLine(lines, indent, prefix, "", style);
 
             boolean first = true;
-            for (Tag value : list) {
-                String childPrefix = (isListItem && !first) ? LIST_INDENT : LIST_INDENT_FIRST;
-                appendTagToTooltip(tooltip, value, childPrefix, isListItem ? depth : depth + 1, removed);
+            for (Tag element : list) {
+                String childPrefix = (asListItem && !first) ? LIST_ITEM_CONT_PREFIX : LIST_ITEM_FIRST_PREFIX;
+                appendTagLines(lines, element, childPrefix, asListItem ? depth : depth + 1, true, style);
                 first = false;
             }
 
         } else {
-            addLine(tooltip, indent, prefix, tag.toString(), removed);
+            addLine(lines, indent, prefix, tag.toString(), style);
         }
     }
 
+    // --- Line building ---
+
     /**
-     * indent はスタイルなし、content + value に DARK_GRAY / GRAY を適用する。
-     * removed=true のとき content・value に取り消し線を追加する。
+     * 1行をスタイル付きでツールチップ行リストに追加する。
+     * indent はスタイルなし、content に DARK_GRAY、value に GRAY を適用する。
+     * REMOVED スタイルのとき content・value に STRIKETHROUGH を追加する。
      */
-    private static void addLine(List<Component> tooltip, String indent, String content, String value, boolean removed) {
+    private static void addLine(List<Component> lines, String indent, String content, String value, LineStyle style) {
         MutableComponent line = Component.literal(indent).withStyle(ChatFormatting.DARK_GRAY);
 
-        MutableComponent contentComponent = Component.literal(content).withStyle(ChatFormatting.DARK_GRAY);
-        if (removed) contentComponent.withStyle(ChatFormatting.STRIKETHROUGH);
-        line.append(contentComponent);
+        MutableComponent contentPart = Component.literal(content).withStyle(ChatFormatting.DARK_GRAY);
+        if (style == LineStyle.REMOVED) contentPart.withStyle(ChatFormatting.STRIKETHROUGH);
+        line.append(contentPart);
 
         if (!value.isEmpty()) {
-            MutableComponent valueComponent = Component.literal(value).withStyle(ChatFormatting.GRAY);
-            if (removed) valueComponent.withStyle(ChatFormatting.STRIKETHROUGH);
-            line.append(valueComponent);
+            MutableComponent valuePart = Component.literal(value).withStyle(ChatFormatting.GRAY);
+            if (style == LineStyle.REMOVED) valuePart.withStyle(ChatFormatting.STRIKETHROUGH);
+            line.append(valuePart);
         }
 
-        tooltip.add(line);
+        lines.add(line);
     }
 }
